@@ -24,10 +24,10 @@
 ```bash
 cp .env.example .env
 docker compose up -d
-cargo run
+cargo run --bin rust_blog
 ```
 
-Сервис слушает `http://localhost:3000` и при старте сам применяет миграции.
+Сервис слушает `http://localhost:3000` и при старте сам применяет миграции. `cargo run` без `--bin` также запускает сервер благодаря `default-run = "rust_blog"`; `seed` — отдельный бинарник.
 
 Docker Compose публикует зависимости на **нестандартных портах**, чтобы не конфликтовать с локальными PostgreSQL/Redis:
 
@@ -176,7 +176,7 @@ cargo run --release --bin seed
 
 ```bash
 cargo build --release
-cargo run --release
+cargo run --release --bin rust_blog
 ```
 
 Затем выполните k6 (нативный или через Docker):
