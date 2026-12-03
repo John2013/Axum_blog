@@ -1,8 +1,13 @@
-# Rust Blog API
+# Rust Blog
 
-Бэкенд блога на Rust: Axum 0.8, PostgreSQL 18, Redis-кэш, серверные сессии и SSE-обновления комментариев. Только API — фронтенд появится позже.
+Полноценный блог: API на Rust и SPA-клиент на TypeScript.
+
+- **Backend** — Axum 0.8, PostgreSQL 18, Redis-кэш, серверные сессии и SSE-обновления комментариев.
+- **Frontend** — Vite, TypeScript strict, SCSS и vanilla DOM без UI-фреймворков.
 
 ## Стек
+
+### Backend
 
 - **Axum 0.8** + Tokio
 - **PostgreSQL 18** + `sqlx` (runtime-запросы, реверсивные миграции)
@@ -11,15 +16,26 @@
 - **utoipa** + Swagger UI
 - **k6** для нагрузочного тестирования
 
+### Frontend
+
+- **Vite 6** + TypeScript (strict)
+- **SCSS** с токенами темы (светлая/тёмная)
+- Vanilla DOM, hash-роутинг
+- **markdown-it** + **DOMPurify** для безопасного рендеринга Markdown
+- **Vitest** для unit-тестов чистых утилит
+
 ## Требования
 
 - Rust 1.85+ (edition 2024)
 - PostgreSQL 18
 - Redis 7 (опционально; без него сервис работает через БД)
 - Docker и Docker Compose (рекомендуется для зависимостей)
+- Node.js 20.19+ (требование Vite/Vitest) и npm
 - `k6` или Docker-образ `grafana/k6` (только для нагрузочных тестов)
 
 ## Быстрый старт
+
+### Backend
 
 ```bash
 cp .env.example .env
@@ -45,7 +61,29 @@ curl http://localhost:3000/readyz
 
 Документация: `http://localhost:3000/swagger-ui` и `http://localhost:3000/api-docs/openapi.json`.
 
+### Frontend
+
+Убедитесь, что backend запущен, затем в отдельном терминале:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Приложение откроется на `http://localhost:5173`. Vite проксирует `/api`, `/healthz`, `/readyz`, `/swagger-ui` и `/api-docs` на `http://localhost:3000`.
+
+Для dev-запросов backend должен доверять origin фронтенда:
+
+```dotenv
+CORS_ALLOWED_ORIGINS=http://localhost:5173
+```
+
+Это значение уже есть в корневом `.env.example`. Без него POST/PATCH/DELETE через dev-сервер получат `403` от CSRF-проверки.
+
 ## Конфигурация
+
+### Backend
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
@@ -59,6 +97,21 @@ curl http://localhost:3000/readyz
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Собственный origin для CORS/CSRF |
 | `CORS_ALLOWED_ORIGINS` | пусто | Дополнительные origins через запятую |
 | `RUST_LOG` | `info,tower_http=info` | Уровень логирования |
+
+### Frontend
+
+Скопируйте `frontend/.env.example` в `frontend/.env`, если нужно переопределить API:
+
+```bash
+cd frontend
+cp .env.example .env
+```
+
+| Переменная | Назначение |
+|---|---|
+| `VITE_API_BASE_URL` | База API. Пустое значение — same-origin. |
+
+Рекомендуется same-origin: браузер отправляет `HttpOnly` cookie `session`, а `SameSite=Lax` не подходит для cross-site fetch. Для отдельного API нужен доверенный origin в `CORS_ALLOWED_ORIGINS` и same-site размещение.
 
 ## API
 
@@ -147,7 +200,60 @@ docker compose exec redis redis-cli INFO stats | grep keyspace
 
 Heartbeat отправляется каждые 15 секунд. События видят только клиенты этого инстанса; для нескольких инстансов потребуется `LISTEN/NOTIFY` или внешняя шина.
 
-## Тесты
+## Frontend
+
+### Скрипты
+
+```bash
+npm run dev        # dev-сервер на 5173
+npm run typecheck  # tsc --noEmit
+npm run test       # unit-тесты чистых утилит
+npm run build      # typecheck + production-сборка в dist/
+npm run preview    # предпросмотр собранного приложения на 4173
+```
+
+### Production
+
+`dist/` — статические файлы. Hash-роутинг (`#/posts/...`) не требует rewrite-правил. Отдавайте `dist/` и API с одного origin или через reverse proxy, либо задайте `VITE_API_BASE_URL` и настройте CORS и cookie.
+
+### Ручная проверка
+
+1. Регистрация, вход, выход; перезагрузка страницы сохраняет сессию.
+2. Создание черновика и публикация; редактирование и удаление своего поста.
+3. Фильтр ленты по тегу.
+4. Комментарии: создание, inline-редактирование, удаление с учётом прав.
+5. SSE: открыть пост в двух вкладках и создать/изменить/удалить комментарий.
+6. Ошибки `401`, `403`, `404`, `409`, `422` и сетевой сбой.
+7. Ширины 360, 768 и 1280 px, светлая/тёмная тема, клавиатурная навигация и отсутствие ошибок в консоли.
+
+### Статус проверки
+
+Проверено 2026-12-03 на Node.js 26.13.1, Vite 6.4.6, headless Edge через CDP; backend работал с PostgreSQL и Redis.
+
+Автоматические проверки:
+
+- `npm install` — успешно, `npm audit` без уязвимостей.
+- `npm run typecheck` — без ошибок.
+- `npm test` — 5 файлов, 19 unit-тестов.
+- `npm run build` — production-сборка успешна.
+- CDP smoke-сценарий — 57 из 57 проверок, без uncaught-исключений в консоли. Сценарий покрыл auth, сессию после reload, CRUD поста и комментария, права, SSE, ошибки и адаптивность.
+
+Ручная/CDP-матрица:
+
+- [x] Регистрация, вход, выход и сохранение сессии после полной навигации
+- [x] Черновик → публикация; редактор без slug при обновлении
+- [x] Создание, редактирование и удаление поста, включая подтверждение
+- [x] Фильтр ленты по тегу и сброс фильтра
+- [x] Комментарии: создание, inline-редактирование, удаление своих и чужих автором поста
+- [x] SSE: `comment.created`, `comment.updated`, `comment.deleted` во второй вкладке; нет SSE для черновика
+- [x] Ошибки `401`, `403`, `404`, `409`, `422`, сетевой сбой и retry
+- [x] Сессия не попадает в `localStorage`/`sessionStorage`
+- [x] Ширины 360, 768 и 1280 px без горизонтального overflow
+- [x] Светлая и тёмная темы, labels, клавиатурный Tab и видимый focus outline
+
+## Тесты и проверки
+
+### Backend
 
 Тесты используют `#[sqlx::test]`: создаётся временная БД, применяются миграции. Нужны доступные PostgreSQL и Redis.
 
@@ -162,6 +268,15 @@ cargo test
 ```bash
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
+```
+
+### Frontend
+
+```bash
+cd frontend
+npm run typecheck
+npm test
+npm run build
 ```
 
 ## Нагрузочное тестирование
@@ -204,6 +319,7 @@ docker run --rm -i \
 src/
   main.rs / lib.rs
   config.rs / state.rs / db.rs / cache.rs / error.rs
+  models.rs / pagination.rs / validation.rs / events.rs
   auth/        # пароли, сессии, middleware, хендлеры
   posts/       # slug, DTO, запросы, хендлеры
   tags/        # нормализация, авто-создание, каталог
@@ -211,6 +327,16 @@ src/
   stream.rs    # SSE
   openapi.rs / routes.rs
   bin/seed.rs
+frontend/
+  index.html
+  src/
+    main.ts / router.ts
+    api/         # HTTP-клиент и типы
+    components/  # UI-компоненты на vanilla DOM
+    pages/       # feed, post, editor, auth, tags, not-found
+    state/       # стор приложения
+    styles/      # SCSS: токены, лейаут, компоненты, страницы
+    utils/       # markdown, ошибки, форматирование, валидация
 migrations/
 tests/api.rs
 loadtest/
@@ -221,5 +347,5 @@ docker-compose.yml
 
 - Один инстанс: SSE-события не разделяются между процессами, авто-миграции рассчитаны на один экземпляр.
 - Нет rate limiting, подтверждения email, сброса пароля и модерации.
-- Markdown хранится как текст; санитизацию при рендеринге должен делать фронтенд.
+- Markdown хранится как текст; фронтенд рендерит его через `markdown-it` и санитизирует `DOMPurify`.
 - OFFSET-пагинация достаточна для текущих объёмов; keyset — отдельное изменение.
